@@ -1,14 +1,17 @@
 import json
 import os
+import re
 import streamlit as st
 from dotenv import load_dotenv
 from groq import Groq
 
 load_dotenv()
 
+DEFAULT_MODEL = "openai/gpt-oss-120b"
+
 st.set_page_config(page_title="AI Quiz Generator", page_icon="🧠", layout="centered")
 st.title("🧠 AI Quiz Generator")
-st.caption("Powered by Groq API")
+st.caption(f"Powered by Groq API · Model: `{DEFAULT_MODEL}`")
 
 # Load API key from environment or sidebar input
 api_key = os.getenv("GROQ_API_KEY", "").strip()
@@ -16,12 +19,11 @@ with st.sidebar:
     st.header("Settings")
     if not api_key:
         api_key = st.text_input("Groq API Key", type="password", placeholder="gsk_...")
-    model = st.selectbox(
+    model = st.text_input(
         "Model",
-        options=["llama-3.1-8b-instant", "llama-3.3-70b-versatile"],
-        index=0,
-        help="Free tier applies rate limits (RPM/TPM/RPD) per model; check Groq Console if a model requires a paid/enterprise tier.",
-    )
+        value=DEFAULT_MODEL,
+        help="Defaults to openai/gpt-oss-120b on Groq. Free-tier rate limits and model availability depend on your Groq account.",
+    ).strip() or DEFAULT_MODEL
 
 if not api_key:
     st.warning("Enter your `GROQ_API_KEY` in a `.env` file or in the sidebar to generate quizzes.")
@@ -48,7 +50,21 @@ SYSTEM_PROMPT = """You are a quiz generator. Return ONLY valid JSON matching thi
     }
   ]
 }
-Every question must have exactly 4 distinct options and one unambiguous correct answer."""
+Every question must have exactly 4 distinct options and one unambiguous correct answer. Do not include markdown code fences or text outside the JSON object."""
+
+
+def parse_quiz_json(raw_text: str) -> dict:
+    text = (raw_text or "").strip()
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, flags=re.DOTALL)
+        if fenced:
+            return json.loads(fenced.group(1))
+        brace_match = re.search(r"(\{.*\})", text, flags=re.DOTALL)
+        if brace_match:
+            return json.loads(brace_match.group(1))
+        raise
 
 
 def generate_quiz(quiz_topic: str, quiz_difficulty: str, count: int, selected_model: str) -> dict:
@@ -65,11 +81,11 @@ def generate_quiz(quiz_topic: str, quiz_difficulty: str, count: int, selected_mo
         temperature=0.4,
     )
     content = completion.choices[0].message.content
-    return json.loads(content)
+    return parse_quiz_json(content)
 
 
 if st.button("Generate Quiz", type="primary", disabled=not topic.strip()):
-    with st.spinner("Generating quiz..."):
+    with st.spinner(f"Generating quiz with {model}..."):
         try:
             quiz_data = generate_quiz(topic.strip(), difficulty, num_questions, model)
             questions = quiz_data.get("questions", [])
